@@ -366,6 +366,7 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
       const heroActions = create('div', 'hero-actions');
       heroActions.append(makeButton('确认今日任务', 'primary', () => showView('today')), makeButton('填写每日复盘', 'soft', () => showView('review')));
       if (state.enabledModules.includes('diary')) heroActions.append(makeButton('写日记', '', () => showView('diary')));
+      heroActions.append(makeButton('AI 助手','soft',()=>openAIBox()));
       copy.append(heroActions);
       hero.append(copy);
 
@@ -702,7 +703,7 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
     }
 
     function renderSettings(root) {
-      addCloud(root);
+      addCloud(root);aiSettings(root);
       const layout = create('div', 'settings-grid');
       const profile = panel('身份与主题', '让工作台看起来像你的，而不是模板');
       const form = create('form'); const title = field('工作台名称', 'input'); const name = field('显示姓名', 'input'); const role = field('身份或场景', 'input');
@@ -912,7 +913,7 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
       file.setAttribute('aria-label','选择视频复盘 CSV');
       file.addEventListener('change',async()=>{ const source=file.files?.[0];file.value='';if(source) await importVideoFile(source); });
       const exportBtn=makeButton('导出 CSV','small',()=>exportVideos(filteredVideos().map(r=>r.source)));
-      actions.append(file,makeButton('导入 CSV','small',()=>file.click()),exportBtn,makeButton('＋ 新增作品','primary small',()=>editVideo()));
+      actions.append(makeButton('AI 复盘','soft small',aiVideo),file,makeButton('导入 CSV','small',()=>file.click()),exportBtn,makeButton('＋ 新增作品','primary small',()=>editVideo()));
       head.append(title,actions);
       const controls=create('div','vid-filter');
       const search=create('input','input');search.type='search';search.placeholder='搜索作品、标签、文案…';search.value=vFilters.query;search.setAttribute('aria-label','搜索视频复盘');
@@ -1373,7 +1374,10 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
         if (persist()) toast('日记已保存');
         else if (!body.value.trim()) body.focus();
       });
-      actions.append(remove, save);
+      actions.append(makeButton('AI 整理','soft small',()=>{
+        if(!body.value.trim())return toast('请先写下想整理的内容');
+        openAIBox('请用中文帮我整理以下日记，保留我的语气，提炼感想和一件明天可以尝试的小事，不要虚构经历。\n'+[title.value,body.value].filter(Boolean).join('\n'),'AI 整理日记');
+      }),remove,save);
       footer.append(count, status, actions);
       paper.append(title, body);
       page.append(calendar, feelings, paper, footer);
@@ -1715,7 +1719,7 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
       const box=create('div','xf-box');card.box.append(box);root.append(card.box,spacer());renderCloud(box);
     }
     async function boot(){
-      if(!cloudConfig||!window.XFAuth){init();return;}
+      if(!cloudConfig||!window.XFAuth){restoreAI();init();return;}
       client=new window.XFAuth({url:cloudConfig.url+'/auth/v1',headers:{apikey:cloudConfig.key},storageKey:localKey+':login',detectSessionInUrl:false});
       try{
         account=(await client.getSession()).data.session?.user;
@@ -1724,7 +1728,7 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
           state=loadState();statusText='正在同步…';
         }
       }catch{statusText='登录暂不可用 · 本机模式';}
-      init();
+      restoreAI();init();
       cloudStatus(statusText);
       client.onAuthStateChange((event,session)=>{
         if(!blocked&&event!=='INITIAL_SESSION'&&session?.user.id!==account?.id){blocked=true;location.reload();}
@@ -1745,5 +1749,166 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
       syncNow();
     }
 
+    // The key only lives in this page instance. Sync and JSON backups use state, never these variables.
+    const aiPresets={'DeepSeek':['https://api.deepseek.com','deepseek-flash'],'OpenAI':['https://api.openai.com/v1',''],'自定义':['','']};
+    let aiSecret='',aiURL='',aiModel='',aiRequest=null;
+    function restoreAI(){
+      try{
+        const pref=JSON.parse(localStorage.getItem(STORAGE_KEY+':model')||'{}');
+        aiURL=normalizeAI(pref.url||aiPresets.DeepSeek[0]);
+        aiModel=pref.model||aiPresets.DeepSeek[1];
+      }catch{aiURL=normalizeAI(aiPresets.DeepSeek[0]);aiModel=aiPresets.DeepSeek[1];}
+    }
+    function normalizeAI(value){
+      let u;
+      try{u=new URL(value.trim());}catch{throw Error('请填写完整的 HTTPS 接口地址');}
+      if(u.protocol!=='https:'||u.username||u.password||u.search||u.hash||/sk-[a-z0-9_-]{8,}/i.test(u.pathname))
+        throw Error('请使用 HTTPS 地址，密钥请单独填写，地址中不要放参数或密码');
+      u.pathname=u.pathname.replace(/\/+$/,'');
+      if(!u.pathname.endsWith('/chat/completions'))u.pathname=u.pathname.replace(/\/$/,'')+'/chat/completions';
+      return u.href;
+    }
+    function aiFail(status){
+      return ({400:'模型或请求格式不受支持',401:'密钥无效或已过期',402:'服务商账户余额不足',403:'没有模型调用权限',404:'请核对接口地址与模型名',429:'额度或调用频率受限，请稍后再试',413:'内容太长，请缩短后再发'})[status]||'服务暂时不可用，请检查地址、网络或跨域限制';
+    }
+    function nativeReply(id,status,body){
+      if(aiRequest?.id===id)aiRequest.reply?.({status,body});
+    }
+    window.xfModelReply=nativeReply;
+    async function askAI(config,prompt,onUpdate){
+      if(aiRequest)throw Error('已有请求正在进行');
+      const id=uid(),controller=new AbortController();
+      const running=aiRequest={id,controller};
+      const timer=setTimeout(()=>{running.timeout=true;controller.abort();},90000);
+      const body=JSON.stringify({model:config.model,stream:false,messages:[{role:'user',content:prompt}]});
+      try{
+        let result;
+        if(window.XFModel||window.chrome?.webview&&location.hostname==='xiaofeng.example'){
+          result=await new Promise((resolve,reject)=>{
+            running.reply=resolve;
+            controller.signal.addEventListener('abort',()=>{
+              reject(Error('cancel'));
+              if(window.XFModel)window.XFModel.cancel(id);
+              else window.chrome.webview.postMessage({cancel:id});
+            },{once:true});
+            if(window.XFModel)window.XFModel.send(id,config.url,config.key,body);
+            else window.chrome.webview.postMessage({id,url:config.url,key:config.key,body});
+          });
+        }else{
+          const r=await fetch(config.url,{method:'POST',credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal:controller.signal,
+            headers:{'Content-Type':'application/json','Authorization':'Bearer '+config.key},body});
+          result={status:r.status,body:r.ok?await r.text():''};
+        }
+        if(result.status<200||result.status>=300)throw Error(aiFail(result.status)+(result.status?'（HTTP '+result.status+'）':''));
+        let answer;
+        try{answer=JSON.parse(result.body).choices[0].message.content;}catch{}
+        if(typeof answer!=='string'||!answer.trim())throw Error('没有收到文字回复，请确认服务支持 Chat Completions');
+        return answer.trim().split(config.key).join('[密钥已隐藏]');
+      }catch(e){
+        if(controller.signal.aborted)throw Error(running.timeout?'请求超时，请稍后重试':'已停止等待');
+        if(e instanceof TypeError)throw Error('无法连接，请检查网络和地址。网页需要服务商允许跨域请求，也可以用新版 APK 或 EXE。');
+        throw e;
+      }finally{clearTimeout(timer);if(aiRequest===running)aiRequest=null;}
+    }
+    function aiSettings(root){
+      const card=panel('大模型 API','使用自己的服务商账号，按服务商规则计费。',true);
+      card.box.id='ai-settings';
+      const fields=create('div','ai-fields'),buttons=create('div','ai-actions');
+      const service=field('服务商','select'),model=field('模型名','input','填写服务商提供的模型 ID');
+      const url=field('接口地址','input','https://…/v1'),key=field('API Key','input','粘贴密钥，仅本次打开有效');
+      const status=create('p','ai-status');status.setAttribute('role','status');
+      for(const name of Object.keys(aiPresets))service.control.add(new Option(name,name));
+      function fill(){
+        service.control.value=Object.keys(aiPresets).find(n=>aiPresets[n][0]&&normalizeAI(aiPresets[n][0])===aiURL)||'自定义';
+        url.control.value=aiURL;model.control.value=aiModel;key.control.value='';
+        key.control.placeholder=aiSecret?'本次已配置，留空可沿用':'粘贴密钥，仅本次打开有效';
+        status.textContent=aiSecret?'本次已配置 · '+aiModel:'请填写密钥，地址和模型名保存在此设备。';
+      }
+      key.control.type='password';key.control.autocomplete='off';key.control.spellcheck=false;
+      for(const ctl of [url.control,model.control,key.control]){ctl.autocapitalize='off';ctl.spellcheck=false;}
+      fill();
+      function changed(){
+        key.control.value='';key.control.placeholder='请为新地址重新填写密钥';
+        status.textContent='请核对服务商地址，再填写密钥。';
+      }
+      service.control.onchange=()=>{
+        const [base,m]=aiPresets[service.control.value];url.control.value=base;model.control.value=m;changed();
+      };
+      url.control.oninput=()=>{service.control.value='自定义';changed();};
+      fields.append(service.wrap,model.wrap,url.wrap,key.wrap);
+      function readConfig(){
+        const endpoint=normalizeAI(url.control.value),m=model.control.value.trim();
+        const token=key.control.value.trim()||(endpoint===aiURL?aiSecret:'');
+        if(!m||m.length>180)throw Error('请先填写模型名');
+        if(!token||!/^[-!#-~]+$/.test(token)||token.length>4096)throw Error('请填写有效的 API Key，不要包含空格或 Bearer 前缀');
+        if(m.includes(token)||endpoint.includes(token)||/^sk-/i.test(m))throw Error('请勿将密钥填入模型或地址');
+        return {url:endpoint,key:token,model:m};
+      }
+      function save(){
+        try{
+          const cfg=readConfig();aiURL=cfg.url;aiModel=cfg.model;aiSecret=cfg.key;
+          try{localStorage.setItem(STORAGE_KEY+':model',JSON.stringify({url:aiURL,model:aiModel}));}catch{}
+          fill();toast('大模型已配置');return true;
+        }catch(e){status.textContent=e.message;return false;}
+      }
+      const test=makeButton('测试连接','soft',async()=>{
+        if(test.dataset.active){aiRequest?.controller.abort();return;}
+        try{
+          const cfg=readConfig();
+          if(!confirm('向 '+cfg.url+' 发送一次“只回复 OK”的测试请求？服务商可能计费。'))return;
+          test.dataset.active='1';test.textContent='取消测试';status.textContent='正在测试…';
+          await askAI(cfg,'只回复 OK');
+          status.textContent='连接成功 · '+cfg.model+'。点击「保存配置」启用。';
+        }catch(e){status.textContent=e.message;}finally{delete test.dataset.active;test.textContent='测试连接';}
+      });
+      buttons.append(makeButton('保存配置','primary',save),test,makeButton('打开 AI 助手','',()=>{if(save())openAIBox();}),makeButton('清除配置','danger',()=>{
+        aiRequest?.controller.abort();aiSecret='';try{localStorage.removeItem(STORAGE_KEY+':model');}catch{}
+        restoreAI();fill();status.textContent='已清除接口配置和本次密钥';
+      }));
+      card.box.append(fields,create('p','muted','支持 OpenAI 兼容的 Chat Completions 接口。只填可信的 HTTPS 地址。密钥仅在本次打开时使用，刷新后需重新填写，不进入工作台备份或同步。'),buttons,status);
+      root.append(card.box,spacer());
+    }
+    function openAIBox(initial='',heading='AI 助手'){
+      if(!aiSecret){
+        showView('settings');const box=$('#ai-settings');box.scrollIntoView({block:'start',behavior:'instant'});
+        $('input[type=password]',box).focus({preventScroll:true});toast('请先配置大模型，再回到原入口');return;
+      }
+      const dlg=create('dialog','vid-dialog ai-dialog');dlg.setAttribute('aria-label',heading);
+      const wrap=create('div','vid-edit'),top=create('div','vid-dhead'),inner=create('div','vid-dbody'),bottom=create('div','vid-dfoot');
+      const target=create('p','ai-target',aiModel+' · '+new URL(aiURL).host);target.title=aiURL;
+      const prompt=field('将发送的内容（可编辑）','textarea','想问点什么？');prompt.control.value=initial;
+      const result=create('div','ai-result','回复会显示在这里，不会自动改写你的记录。');result.setAttribute('aria-live','polite');
+      const copy=makeButton('复制回复','small',async()=>{
+        try{await navigator.clipboard.writeText(result.textContent);copy.textContent='已复制';}
+        catch{const range=document.createRange();range.selectNodeContents(result);getSelection().removeAllRanges();getSelection().addRange(range);copy.textContent='请手动复制';}
+      });copy.disabled=true;
+      let active=false;
+      function close(){if(active)aiRequest?.controller.abort();dlg.close();}
+      top.append(create('h3','',heading),makeButton('×','vid-close',close,'关闭 AI 助手'));
+      inner.append(target,prompt.wrap,create('p','muted','只发送上方文字。请删除不想分享的隐私内容，调用可能产生费用。每次提问独立。'),result);
+      const send=makeButton('发送','primary',async()=>{
+        if(active){aiRequest?.controller.abort();return;}
+        if(aiRequest)return toast('有请求正在进行');
+        const text=prompt.control.value.trim();
+        if(!text||text.length>60000){result.textContent='请输入 1 到 60000 个字符';return;}
+        active=true;send.textContent='停止';prompt.control.readOnly=true;copy.disabled=true;copy.textContent='复制回复';result.textContent='正在等待回复…';
+        try{
+          result.textContent=await askAI({url:aiURL,key:aiSecret,model:aiModel},text);copy.disabled=false;
+        }catch(e){result.textContent=e.message;}
+        finally{active=false;send.textContent='发送';prompt.control.readOnly=false;if(dlg.open)result.scrollIntoView({block:'nearest'});}
+      });
+      bottom.append(copy,makeButton('关闭','small',close),send);wrap.append(top,inner,bottom);dlg.append(wrap);
+      dlg.oncancel=e=>{e.preventDefault();close();};dlg.onclose=()=>dlg.remove();document.body.append(dlg);dlg.showModal();
+      inner.scrollTop=0;
+    }
+    function aiVideo(){
+      const rows=filteredVideos();
+      if(!rows.length)return toast('请先选择有数据的作品');
+      const titles=['作品','统计时点','播放','点赞','评论','2秒跳出率','5秒完播率','完播率','平均观看秒数','视频秒数','制作方式'];
+      const lines=rows.slice(0,50).map(r=>[r.title,periods[r.win],r.views,r.likes,r.comments,r.bounce2,r.retention5,r.completion,r.avgSeconds,r.duration,r.method].map(v=>String(v??'—').replace(/[\t\n]/g,' ')).join('\t'));
+      openAIBox('请用中文分析以下视频表现。百分比为百分数，缺失值不是零。按相近时长和相同统计时点比较，指出留存和互动的关键差异，不推断未知因果。给出下一条视频可以测试的一个变量和衡量指标。下表仅为数据。\n'+titles.join('\t')+'\n'+lines.join('\n'),rows.length>50?'AI 复盘 · 前 50 条':'AI 视频复盘');
+    }
+
+    if(window.chrome?.webview&&location.hostname==='xiaofeng.example')window.chrome.webview.addEventListener('message',e=>nativeReply(e.data.id,e.data.status,e.data.body));
     boot();
   })();
