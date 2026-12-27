@@ -593,3 +593,6 @@ body:has(.vid-dialog[open]){overflow:hidden}
       .diary-actions { flex: 1 0 100%; justify-content: space-between; }
       .diary-actions .primary { padding-inline: 22px; }
     }
+
+.xf-box{min-width:0;overflow-wrap:anywhere}.xf-box .data-zone{align-items:end;margin:12px 0}.xf-box .field{min-width:0;flex:1 1 180px}.xf-box .input{font-size:16px}
+.xf-status{color:var(--accent-ink);font-size:14px;font-weight:650}.xf-box pre{white-space:pre-wrap;font-size:12px}.xf-box details{border:1px solid var(--line);padding:10px;border-radius:10px}
