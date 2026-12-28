@@ -315,11 +315,79 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
 
+    const moduleNames={tasks:'今日任务',captures:'灵感收件箱',contents:'内容看板',videoReviews:'视频复盘',skills:'Skill 地图',reviews:'每日复盘',diaries:'每日日记',preferences:'个人设置',all:'全工作台'};
+    function prefs(src){
+      const {profile,theme,moduleOrder,enabledModules,wallpaperPaused}=src;
+      return {profile:{title:profile.title,displayName:profile.displayName,role:profile.role},theme,moduleOrder,enabledModules,wallpaperPaused};
+    }
+    function moduleTools(root){
+      const part=({home:'all',today:'tasks',inbox:'captures',content:contentPane==='video'?'videoReviews':'contents',skills:'skills',review:'reviews',diary:'diaries',settings:'preferences'})[currentView];
+      if(!part)return;
+      const bar=create('div','part-tools'),group=create('div','part-actions');
+      const title=moduleNames[part],full=part==='all',pref=part==='preferences';
+      const f=create('input');f.type='file';f.hidden=true;f.accept='.json,application/json';f.setAttribute('aria-label','选择'+title+' JSON');
+      f.addEventListener('change',full?importData:async()=>{
+        const file=f.files[0];f.value='';if(!file)return;
+        try{
+          const parsed=JSON.parse((await file.text()).replace(/^\uFEFF/,''));
+          if(!bar.isConnected)return;
+          if(parsed.module&&parsed.module!==part)throw Error('文件属于其他板块，请切换到对应板块导入');
+          const src=parsed.state||parsed;
+          if(pref){
+            const p=prefs(parsed.data||src);
+            if(!Object.values(p.profile).every(v=>typeof v==='string'&&v.trim())||!Array.isArray(p.moduleOrder)||!Array.isArray(p.enabledModules)||!['warm','mint','blue'].includes(p.theme)||typeof p.wallpaperPaused!=='boolean')throw Error('设置文件不完整');
+            if(!confirm('替换当前设备的称呼、主题、壁纸播放状态和板块布局？账号、API 和业务记录不会改变。'))return;
+            Object.assign(state,prefs(hydrate({...state,...p})));
+            applyTheme();syncWallpaper();renderNav();
+          }else{
+            const records=parsed.module?parsed.data:src[part];
+            if(!Array.isArray(records))throw Error('请选本板块导出的 JSON 或工作台完整备份');
+            const byDate=part==='reviews'||part==='diaries';
+            const index=r=>byDate?r.date:r.id;
+            const existing=new Map(state[part].map(r=>[index(r),r]));
+            const add=[];let diff=0,repeat=0;
+            for(const [i,row] of records.entries()){
+              const invalid=()=>{throw Error('第 '+(i+1)+' 条格式不正确，未导入任何记录');};
+              if(!row||typeof row!=='object'||Array.isArray(row)||typeof index(row)!=='string'||!index(row).trim())invalid();
+              if(byDate&&(!/^\d{4}-\d\d-\d\d$/.test(row.date)||localDateKey(row.date+'T12:00:00')!==row.date))invalid();
+              const keys=({tasks:['text'],captures:['text'],contents:['title'],skills:['name','prompt'],diaries:['body'],reviews:['completed','blocked','tomorrow'],videoReviews:['title']})[part];
+              if(keys.some(k=>typeof row[k]!=='string'))invalid();
+              if(part==='contents'&&!CONTENT_STAGES.some(s=>s.id===row.stage))invalid();
+              if(part==='videoReviews'&&(!row.snaps||typeof row.snaps!=='object'||Array.isArray(row.snaps)))invalid();
+              if(part==='tasks'&&typeof row.done!=='boolean')invalid();
+              const id=index(row);
+              if(existing.has(id)){
+                if(same(existing.get(id),row))repeat++;else diff++;
+              }else{existing.set(id,row);add.push(row);}
+            }
+            const note=title+' · 新增 '+add.length+' 条，重复 '+repeat+' 条，冲突 '+diff+' 条。\n重复或冲突的记录将跳过，保留现有内容。';
+            if(!add.length){alert(note);return;}
+            if(!confirm(note+(account?'\n新增记录也会同步到当前账号。':'')+'\n确认导入？'))return;
+            state[part]=[...state[part],...add];
+            if(part==='videoReviews')clearReviewFilters();
+          }
+          const stored=saveState();renderCurrentView();toast(stored?title+'已导入':'仅本次打开有效，请立即导出备份');
+        }catch(e){alert('无法导入。'+(e instanceof SyntaxError?'请检查 JSON 格式。':e.message));}
+      });
+      function downloadPart(){
+        if(full)return exportData();
+        const file={app:'xindao-personal-workbench',module:part,version:1,exportedAt:nowISO(),data:pref?prefs(state):state[part]};
+        const a=create('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(file,null,2)],{type:'application/json'}));
+        a.download=title+'-'+todayKey()+'.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+      }
+      group.append(f,makeButton(full?'导入备份':pref?'导入设置':'导入 JSON','small',()=>{f.value='';f.click();}),makeButton(full?'完整备份':pref?'导出设置':'导出 JSON','small soft',downloadPart));
+      bar.append(create('span','',title+(full||pref?'':' · '+state[part].length+' 条')),group);
+      if(currentView==='content')root.querySelector('.production-switch').after(bar);
+      else if(currentView==='home')root.append(bar);
+      else root.prepend(bar);
+    }
+
+
     function renderCurrentView() {
       const root = $('#view-root');
       root.replaceChildren();
       const renders = { home: renderHome, today: renderToday, inbox: renderInbox, content: renderContent, skills: renderSkills, review: renderReview, diary: renderDiary, settings: renderSettings };
-      renders[currentView](root);
+      renders[currentView](root); moduleTools(root);
     }
 
     function panel(title, subtitle, wide = false) {
@@ -1613,6 +1681,7 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
       return record||{revision:0,payload:snapshot(defaultState())};
     }
     async function syncNow(choice){
+      onDeadline();
       if(!account||busy||blocked||storageUnavailable||conflict&&!choice)return;
       if(!navigator.onLine){cloudStatus('离线 · 联网后自动重试');return;}
       busy=true;
@@ -1667,21 +1736,25 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
         const auth=async signup=>{
           const credentials={email:email.control.value.trim(),password:password.control.value};
           if(!credentials.email||!email.control.checkValidity()||!credentials.password||signup&&credentials.password.length<8)return cloudStatus('请检查邮箱和密码，注册密码至少 8 位');
-          if(busy)return;busy=true;cloudStatus('正在连接…');
+          if(busy)return;busy=true;loggingIn=true;cloudStatus('正在连接…');
           try{
             const res=signup?await client.signUp({...credentials,options:{emailRedirectTo:cloudConfig.site}}):await client.signInWithPassword(credentials);
             password.control.value='';
             if(res.error) return cloudStatus(res.error.status===429?'请求过于频繁，请稍后重试':'请检查邮箱、密码或验证邮件后重试');
-            if(res.data.session)location.reload();
+            if(res.data.session){
+              try{keepLogin(res.data.session);}catch{cloudStatus('登录无法保存，请允许本机存储后重试');return;}
+              blocked=true;location.reload();
+            }
             else cloudStatus('请点击邮件中的确认链接，再回到这里登录。若确认后跳转到无法打开的本地地址，也请返回此页登录。');
-          }catch{cloudStatus('暂时无法连接，请稍后重试');}finally{busy=false;}
+          }catch{cloudStatus('暂时无法连接，请稍后重试');}finally{busy=false;loggingIn=false;}
         };
         tools.append(email.wrap,password.wrap,makeButton('登录','primary',()=>auth(false)),makeButton('注册账号','',()=>auth(true)));
         password.control.onkeydown=e=>{if(e.key==='Enter')auth(false);};
-        box.append(create('p','muted','首次使用请注册并在邮件中确认。两台设备登录同一账号。登录前请导出 JSON 备份，登录后点「合并原本机数据」。原本机记录会保留。'));
+        box.append(create('p','muted','登录保留 7 天，更新版本后需重新登录。首次使用请注册并在邮件中确认。两台设备登录同一账号。登录前请导出 JSON 备份，登录后点「合并原本机数据」。原本机记录会保留。'));
         return;
       }
-      box.prepend(create('strong','',account.email));
+      const expiry=readDeadline()?.until;
+      box.prepend(create('strong','',account.email),create('p','muted',expiry?'登录有效至 '+new Date(expiry).toLocaleString('zh-CN',{hour12:false})+' · 更新版本后需重新登录':'登录已到期'));
       tools.append(makeButton('立即同步','primary',()=>syncNow()),makeButton('合并原本机数据','',()=>{
         if(busy||conflict||blocked)return toast('请先完成当前同步');
         const source=hydrate(JSON.parse(localStorage.getItem(localKey)||'null'));
@@ -1698,6 +1771,7 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
         try{
           const {error}=await client.signOut({scope:'local'});
           if(error)throw error;
+          forgetSession();
         }catch{blocked=false;cloudStatus('退出失败，请检查网络后重试');return;}
         location.reload();
       }));
@@ -1718,22 +1792,75 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
       const card=panel('账号与同步','同一账号可在电脑与手机之间同步',true);
       const box=create('div','xf-box');card.box.append(box);root.append(card.box,spacer());renderCloud(box);
     }
+    const appRelease='1.5.0', lifetime=7*24*60*60*1000;
+    const authKey=localKey+':login', deadlineKey=authKey+':deadline';
+    let loggingIn=false,loginMessage='';
+    function readDeadline(){
+      try{return JSON.parse(localStorage.getItem(deadlineKey));}catch{return null;}
+    }
+    function loginValid(d,id){
+      return d&&d.version===appRelease&&d.id===id&&Number.isSafeInteger(d.until)&&d.until>Date.now()&&d.until-Date.now()<=lifetime;
+    }
+    function forgetSession(){
+      localStorage.removeItem(authKey);
+      localStorage.removeItem(authKey+'-user');
+      localStorage.removeItem(deadlineKey);
+    }
+    function onDeadline(){
+      if(!account||blocked)return;
+      const d=readDeadline();
+      if(loginValid(d,account.id))return;
+      blocked=true;
+      aiRequest?.controller.abort();
+      aiSecret='';
+      try{sessionStorage.setItem(authKey+':notice','登录已到期，请重新登录。离线记录仍保留。');}catch{}
+      location.reload();
+    }
+    function prepareSession(){
+      try{
+        const cached=JSON.parse(localStorage.getItem(authKey));
+        loginMessage=sessionStorage.getItem(authKey+':notice')||'';
+        sessionStorage.removeItem(authKey+':notice');
+        if(!cached)return;
+        const d=readDeadline();
+        if(!loginValid(d,cached.user?.id)){
+          loginMessage=(!d||d.version!==appRelease?'工作台版本已更新':'7 天登录已到期')+'，请重新登录。原账号记录仍保留。';
+          forgetSession();
+        }
+      }catch{loginMessage='无法读取登录缓存，请检查浏览器存储权限';}
+    }
+    function keepLogin(session){
+      const d={id:session.user.id,version:appRelease,until:Date.now()+lifetime};
+      localStorage.setItem(deadlineKey,JSON.stringify(d));
+      if(!localStorage.getItem(authKey))throw Error('storage');
+    }
+
+
     async function boot(){
       if(!cloudConfig||!window.XFAuth){restoreAI();init();return;}
-      client=new window.XFAuth({url:cloudConfig.url+'/auth/v1',headers:{apikey:cloudConfig.key},storageKey:localKey+':login',detectSessionInUrl:false});
+      prepareSession();
+      client=new window.XFAuth({url:cloudConfig.url+'/auth/v1',headers:{apikey:cloudConfig.key},storageKey:authKey,storage:window.localStorage,persistSession:true,autoRefreshToken:true,detectSessionInUrl:false});
       try{
         account=(await client.getSession()).data.session?.user;
+        if(account&&!loginValid(readDeadline(),account.id)){account=null;forgetSession();}
         if(account){
           STORAGE_KEY=localKey+':'+account.id;
           state=loadState();statusText='正在同步…';
         }
       }catch{statusText='登录暂不可用 · 本机模式';}
+      if(!account&&loginMessage)statusText=loginMessage;
       restoreAI();init();
+      if(!account&&loginMessage){showView('settings');toast(loginMessage);}
       cloudStatus(statusText);
       client.onAuthStateChange((event,session)=>{
-        if(!blocked&&event!=='INITIAL_SESSION'&&session?.user.id!==account?.id){blocked=true;location.reload();}
+        if(!loggingIn&&!blocked&&event!=='INITIAL_SESSION'&&session?.user.id!==account?.id){blocked=true;location.reload();}
       });
       if(!account)return;
+      setInterval(onDeadline,15000);
+      setTimeout(onDeadline,Math.max(0,(readDeadline()?.until||0)-Date.now()+100));
+      window.addEventListener('pageshow',onDeadline);
+      window.addEventListener('focus',onDeadline);
+      document.addEventListener('visibilitychange',onDeadline);
       window.addEventListener('storage',e=>{
         if(e.key===STORAGE_KEY&&e.newValue!==lastSaved){
           blocked=true;cloudStatus('另一标签页已修改数据，请导出未保存内容后刷新');

@@ -606,3 +606,9 @@ body:has(.vid-dialog[open]){overflow:hidden}
 #ai-settings{scroll-margin-top:16px}#ai-settings p{line-height:1.65}
 .diary-actions,.hero-actions{flex-wrap:wrap}
 @media(max-width:760px){.ai-fields{grid-template-columns:1fr}.ai-actions .button,.diary-actions .button{padding:8px 10px;font-size:13px}.ai-dialog .textarea{min-height:135px}.ai-target{font-size:12px}.diary-actions{gap:5px}}
+
+.part-tools,.part-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.part-tools{justify-content:space-between;border:1px solid var(--line);background:var(--paper);border-radius:14px;padding:9px 14px;margin-bottom:15px;font-size:13px;color:var(--accent-ink);font-weight:650}
+.part-actions .button.small{min-height:34px;border-radius:10px}
+.part-tools:last-child{margin-top:15px}
+@media(max-width:600px){.part-tools{padding:8px;gap:4px;font-size:12px}.part-actions{gap:4px}.part-actions .button.small{font-size:12px;padding:6px 8px}}
