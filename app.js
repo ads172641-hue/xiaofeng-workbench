@@ -79,7 +79,7 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
       skills: { label: 'Skills', title: 'Skill 地图', kicker: '你的 AI 能力工具箱', icon: 'skills', color: '#658477', bg: '#dfece7' },
       review: { label: '复盘', title: '每日复盘', kicker: '把今天好好收起来', icon: 'review', color: '#8c735e', bg: '#eee4d7' },
       diary: { label: '日记', title: '每日日记', kicker: '记录此刻的心情和想法', icon: 'diary', color: '#73659a', bg: '#e9e5f5' },
-      settings: { label: '设置', title: '个性化与数据', kicker: '让工作台真正像你', icon: 'settings', color: '#77766f', bg: '#eceae4' }
+      settings: { label: '设置', title: '设置', kicker: '让工作台真正像你', icon: 'settings', color: '#77766f', bg: '#eceae4' }
     };
     const MODULE_IDS = ['home', 'today', 'inbox', 'content', 'skills', 'review', 'diary'];
     const CONTENT_STAGES = [
@@ -204,12 +204,12 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
       if (!INITIAL_CONFIG.pwaEnabled) return toast('当前是单文件备用版，请打开软件版地址后安装');
       if (isStandalone()) return toast('已经作为 App 运行');
       if (isIOSDevice() && !deferredInstallPrompt) {
-        showView('settings');
+        openPrefs('version');
         syncInstallUI();
         return toast('请按设置页提示添加到主屏幕');
       }
       if (!deferredInstallPrompt) {
-        showView('settings');
+        openPrefs('version');
         syncInstallUI();
         return toast('请在浏览器菜单中选择安装应用');
       }
@@ -359,6 +359,7 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
     }
 
     function showView(id) {
+      closeDock();
       if (id !== 'settings' && !state.enabledModules.includes(id)) id = 'home';
       if(id!=='diary')keepDiaryDay='';
       currentView = id;
@@ -445,7 +446,7 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
       const root = $('#view-root');
       root.replaceChildren();
       const renders = { home: renderHome, today: renderToday, inbox: renderInbox, content: renderContent, skills: renderSkills, review: renderReview, diary: renderDiary, settings: renderSettings };
-      renders[currentView](root); moduleTools(root);
+      renders[currentView](root); moduleTools(root); if(currentView==='settings')organizePrefs(root);
     }
 
     function panel(title, subtitle, wide = false) {
@@ -854,7 +855,7 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
         option.append(swatches, create('strong', '', theme.name)); option.addEventListener('click', () => { state.theme = theme.id; saveState(); applyTheme(); renderCurrentView(); toast('主题已切换'); }); themes.append(option);
       }); profile.box.append(themes);
 
-      const modules = panel('首页模块', '隐藏不需要的入口，调整使用顺序'); const list = create('div', 'module-list');
+      const modules = panel('导航模块', '隐藏不需要的入口，调整使用顺序'); const list = create('div', 'module-list');
       state.moduleOrder.forEach((id, index) => {
         const row = create('div', 'module-row'); const check = create('input'); check.type = 'checkbox'; check.checked = state.enabledModules.includes(id); check.disabled = id === 'home'; check.setAttribute('aria-label', `显示${MODULE_META[id].label}`);
         check.addEventListener('change', () => { state.enabledModules = check.checked ? [...new Set([...state.enabledModules, id])] : state.enabledModules.filter(item => item !== id); saveState(); renderNav(); toast('模块设置已保存'); });
@@ -1638,7 +1639,203 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
       openDay(selected);
     }
 
+    let closeDock=()=>{},settingsTab='account';
+    function initDock(){
+      const sheet=$('.sidebar'),nav=$('#nav'),main=$('.main');
+      const handle=create('button','dock-toggle'),mask=create('div','dock-mask');
+      const line=create('span','dock-line');
+      const name=create('span','','上滑导航');
+      handle.type='button';handle.append(line,name);
+      handle.setAttribute('aria-label','打开导航');handle.setAttribute('aria-controls','nav');
+      const grab=create('button','dock-grab');grab.type='button';grab.setAttribute('aria-label','收起导航');
+      grab.append(create('span','dock-line'));
+      sheet.prepend(grab);document.body.append(mask,sheet,handle);
+      let opened=false,timer,start=null,ignore=0,hoverDelay;
+      const mode=matchMedia('(hover: hover) and (pointer: fine)');
+      function idle(){
+        clearTimeout(timer);
+        if(opened)timer=setTimeout(()=>{if(!sheet.matches(':focus-within')&&!(mode.matches&&sheet.matches(':hover')))toggle(false);},4700);
+      }
+      function toggle(value,keyboard=false){
+        clearTimeout(hoverDelay);
+        if(value&&document.querySelector('dialog[open]'))return;
+        opened=value;document.body.classList.toggle('dock-up',value);
+        sheet.inert=!value;sheet.setAttribute('aria-hidden',String(!value));
+        handle.setAttribute('aria-expanded',String(value));handle.tabIndex=value?-1:0;
+        if(value&&keyboard)(nav.querySelector('.active')||grab).focus({preventScroll:true});
+        if(!value&&sheet.contains(document.activeElement))handle.focus({preventScroll:true});
+        idle();
+      }
+      closeDock=()=>toggle(false);toggle(false);
+      handle.onclick=e=>{if(Date.now()>ignore)toggle(true,e.detail===0);};
+      grab.onclick=closeDock;mask.onclick=closeDock;
+      handle.onpointerenter=e=>{if(mode.matches&&e.pointerType==='mouse')hoverDelay=setTimeout(()=>toggle(true),160);};
+      handle.onpointerleave=()=>clearTimeout(hoverDelay);
+      sheet.onpointermove=idle;sheet.onpointerleave=e=>{if(mode.matches&&e.pointerType==='mouse'){
+        clearTimeout(timer);timer=setTimeout(()=>{if(!sheet.matches(':focus-within'))toggle(false);},700);
+      }};
+      sheet.onfocusout=idle;
+      document.addEventListener('keydown',e=>{
+        if(e.key==='Escape'&&opened){e.preventDefault();closeDock();handle.focus({preventScroll:true});}
+        else if(e.altKey&&e.key==='ArrowUp'){e.preventDefault();toggle(true,true);}
+      });
+      document.addEventListener('pointerdown',e=>{
+        if(!e.isPrimary||document.querySelector('dialog[open]'))return;
+        ignore=0;
+        if((!opened&&(handle.contains(e.target)||e.clientY>innerHeight-68))||(opened&&(sheet.contains(e.target)||mask===e.target)))
+          start={y:e.clientY,x:e.clientX,id:e.pointerId,open:opened};
+      },true);
+      document.addEventListener('pointermove',e=>{
+        if(!start||start.id!==e.pointerId)return;
+        const dy=e.clientY-start.y;
+        if(Math.abs(dy)<28||Math.abs(dy)<Math.abs(e.clientX-start.x))return;
+        if((dy<0&&!start.open)||(dy>0&&start.open)){ignore=Date.now()+450;toggle(!start.open);start=null;}
+      },true);
+      for(const evt of ['pointerup','pointercancel'])document.addEventListener(evt,()=>{start=null;},true);
+      sheet.addEventListener('click',e=>{if(Date.now()<ignore&& !opened){e.preventDefault();e.stopPropagation();}},true);
+      window.addEventListener('blur',()=>{if(opened)closeDock();});
+      window.xfDismissNav=()=>{if(!opened)return false;closeDock();return true;};
+    }
+    function openPrefs(id){
+      settingsTab=id;
+      if(currentView!=='settings')showView('settings');
+      else choosePref(id);
+    }
+    function choosePref(id){
+      for(const node of document.querySelectorAll('[data-pref-page]'))node.hidden=node.dataset.prefPage!==id;
+      for(const node of document.querySelectorAll('[data-pref]'))node.setAttribute('aria-pressed',String(node.dataset.pref===id));
+      settingsTab=id;
+    }
+    function organizePrefs(root){
+      const cloud=root.querySelector('.xf-box')?.closest('.panel'),ai=root.querySelector('#ai-settings');
+      const [profile,modules]=root.querySelectorAll('.settings-grid .panel');
+      const data=root.querySelector('.file-button').closest('.panel');
+      const install=root.querySelector('#settings-install-button')?.closest('.panel');
+      const bar=root.querySelector('.part-tools');
+      const menu=create('div','pref-menu'),panes=create('div','pref-panes'),layout=create('div','pref-layout');
+      const updates=updateCard();
+      const groups=[
+        ['account','账号同步','home',cloud],['profile','身份外观','settings',profile],
+        ['modules','导航模块','content',modules],['ai','大模型','skills',ai],
+        ['backup','数据备份','inbox',data],['version','版本更新','review',updates]
+      ];
+      for(const [id,title,icon,box] of groups){
+        if(!box)continue;
+        const button=makeButton('','pref-choice',()=>choosePref(id));button.dataset.pref=id;
+        button.append(iconNode(icon),create('span','',title));menu.append(button);
+        const wrap=create('section','pref-pane');wrap.dataset.prefPage=id;wrap.append(box);panes.append(wrap);
+        if(id==='backup'){
+          if(bar)wrap.prepend(bar);
+          const reset=box.querySelector('.danger');
+          if(reset){
+            const more=create('details','pref-danger');more.append(create('summary','','重置选项'),create('p','muted','仅在退出账号后可用。请先备份原本机记录。'),reset);
+            wrap.append(more);
+          }
+        }
+        if(id==='version'&&install&&INITIAL_CONFIG.pwaEnabled)wrap.append(install);
+      }
+      layout.append(menu,panes);root.replaceChildren(layout);
+      choosePref(panes.querySelector('[data-pref-page="'+settingsTab+'"]')?settingsTab:menu.firstChild.dataset.pref);
+      syncInstallUI();
+    }
+
+    const releaseVersion='1.6.0',repoSlug='ads172641-hue/xiaofeng-workbench';
+    const releaseURL='https://github.com/'+repoSlug+'/releases';
+    const apkName='Xiaofeng-Android.apk',exeName='Xiaofeng-Windows-x64.exe';
+    const nativeAndroid=!!window.XFUpdates&&location.hostname==='appassets.androidplatform.net';
+    const nativeWindows=!!window.chrome?.webview&&location.hostname==='xiaofeng.example';
+    const platformLabel=nativeAndroid?'Android':nativeWindows?'Windows':location.protocol==='file:'?'离线版':'网页应用';
+    let latestInfo=null,checking=false,downloadBusy=false,downloadText='';
+    function newerVersion(a,b){
+      const x=a.replace(/^v/,'').split('.').map(Number),y=b.split('.').map(Number);
+      for(let i=0;i<3;i++)if(x[i]!==y[i])return x[i]>y[i];
+      return false;
+    }
+    function updateCard(){
+      const p=panel('版本更新','从 GitHub Releases 获取最新正式版。',true);
+      const header=create('div','version-badge');
+      header.append(create('div','v-mark','风'),create('div','v-build',platformLabel+'  ·  v'+releaseVersion));
+      const hint=create('div','update-state');hint.setAttribute('role','status');
+      const actions=create('div','update-actions');
+      const notes=create('details','release-notes');
+      const check=makeButton('检查更新','primary',checkNow);
+      const log=create('p','muted update-log');log.setAttribute('role','status');
+      function paint(msg){
+        actions.replaceChildren(check);notes.replaceChildren();notes.hidden=true;
+        check.disabled=checking;check.textContent=checking?'正在检查…':'检查更新';
+        hint.textContent=msg||'点击检查更新，查看版本和下载选项。';
+        log.textContent=downloadText;
+        if(latestInfo&&!checking&&!msg){
+          const {tag,body,assets,when}=latestInfo;
+          const newer=newerVersion(tag,releaseVersion);
+          hint.textContent=(newer?'发现新版本 '+tag:tag==='v'+releaseVersion?'已是最新版本':'当前版本高于最新发布版')+' · '+when;
+          if(body){notes.append(create('summary','','查看更新说明'),create('div','release-copy',body));notes.hidden=false;}
+          if(!nativeWindows&&!nativeAndroid&&newer&&INITIAL_CONFIG.pwaEnabled){
+            actions.append(makeButton('刷新网页版','soft',async()=>{
+              if(!confirm('请先保存编辑内容。现在重新加载工作台？'))return;
+              try{await (await navigator.serviceWorker?.getRegistration())?.update();}catch{}
+              location.reload();
+            }));
+          }
+          for(const [file,kind] of [[apkName,'APK'],[exeName,'EXE']]){
+            if(nativeWindows&&file!==exeName||nativeAndroid&&file!==apkName)continue;
+            const a=assets.find(x=>x.name===file);
+            if(!a)continue;
+            if(!newer&&tag!=='v'+releaseVersion)continue;
+            const label=(newer?'下载 ':'重下 ')+kind+' · '+(a.size/1048576).toFixed(1)+' MB';
+            const url=releaseURL+'/download/'+tag+'/'+file;
+            const link=makeButton(label,'soft update-get',()=>{
+              if(downloadBusy)return;
+              if(!nativeWindows&&!nativeAndroid){
+                const el=create('a');el.href=url;el.target='_blank';el.rel='noopener noreferrer';document.body.append(el);el.click();el.remove();return;
+              }
+              if(!confirm('下载 '+tag+' 的 '+kind+' 安装包？下载后请自行打开安装，升级前建议备份。'))return;
+              downloadBusy=true;downloadText='请在系统窗口选择保存位置。';paint();
+              if(nativeAndroid)window.XFUpdates.download(tag,a.digest);
+              else window.chrome.webview.postMessage({update:tag,digest:a.digest});
+            });
+            link.disabled=downloadBusy;actions.append(link);
+          }
+          if(assets.length===0)hint.textContent+=' · 暂无安装包';
+        }
+        if(msg&&!checking){
+          actions.append(makeButton('打开发布页','soft',()=>{
+            if(nativeAndroid)window.XFUpdates.releases();
+            else if(nativeWindows)window.chrome.webview.postMessage({releases:'open'});
+            else window.open(releaseURL+'/latest','_blank','noopener');
+          }));
+        }
+      }
+      async function checkNow(){
+        if(checking)return;
+        checking=true;latestInfo=null;paint('正在连接 GitHub…');
+        let error='',abort=new AbortController(),wait=setTimeout(()=>abort.abort(),15000);
+        try{
+          const r=await fetch('https://api.github.com/repos/'+repoSlug+'/releases/latest',{credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer',signal:abort.signal});
+          if(!r.ok)throw Error([403,429].includes(r.status)?'请求过于频繁，请稍后再试。':'暂时无法获取版本信息。');
+          const info=await r.json(),tag=info.tag_name;
+          if(!/^v\d+\.\d+\.\d+$/.test(tag)||info.draft||info.prerelease||!Array.isArray(info.assets))throw Error('版本信息格式错误。');
+          const assets=info.assets.filter(a=>[apkName,exeName].includes(a.name)&&a.state==='uploaded'&&a.size>0&&a.browser_download_url===releaseURL+'/download/'+tag+'/'+a.name&&/^sha256:[a-f0-9]{64}$/i.test(a.digest));
+          latestInfo={tag,assets,body:String(info.body||'').split('### SHA-256')[0].slice(0,3500),when:'检查于 '+new Date().toLocaleTimeString('zh-CN',{hour12:false})};
+        }catch(e){error=e.name==='AbortError'?'检查超时，请稍后重试。':e instanceof TypeError?'无法连接 GitHub，请检查网络。':e.message;}
+        finally{clearTimeout(wait);checking=false;if(p.box.isConnected)paint(error);else document.dispatchEvent(new CustomEvent('xf-update',{detail:error}));}
+      }
+      p.box.append(header,hint,actions,log,notes,create('p','muted','安装前请等待同步完成并备份。安卓直接覆盖安装，Windows 关闭旧程序后打开新版。升级后请重新登录。'));
+      p.box.addEventListener('repaint',e=>paint(e.detail));paint(checking?'正在连接 GitHub…':'');p.box.id='version-panel';
+      return p.box;
+    }
+    function repaintUpdate(msg){document.querySelector('#version-panel')?.dispatchEvent(new CustomEvent('repaint',{detail:msg}));}
+    document.addEventListener('xf-update',e=>repaintUpdate(e.detail));
+    window.xfUpdateDone=code=>{
+      downloadBusy=code==='busy';
+      downloadText=({busy:'正在下载安装包…',ok:'下载完成，SHA-256 校验通过。请打开保存的文件进行安装。',cancel:'已取消下载。',error:'下载或校验失败，请检查网络和存储空间后重试。'})[code]||'';
+      repaintUpdate('');if(code==='ok')toast('下载完成，校验通过');
+    };
+    if(nativeWindows)window.chrome.webview.addEventListener('message',e=>{if(e.data?.updateState)window.xfUpdateDone(e.data.updateState);});
+
+
     function init() {
+      initDock();
       watchDay();
       applyTheme();
       $('.footer-note').textContent = INITIAL_CONFIG.pwaEnabled
@@ -1713,7 +1910,7 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
       timer=setTimeout(()=>syncNow(),ms);
     }
     function statusBlock(){
-      const label=makeButton('','sync-chip',()=>showView('settings'),'查看账号与同步状态');
+      const label=makeButton('','sync-chip',()=>openPrefs('account'),'查看账号与同步状态');
       label.id='sync-chip';
       $('#view-root').before(label);
     }
@@ -1925,7 +2122,7 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
       const card=panel('账号与同步','同一账号可在电脑与手机之间同步',true);
       const box=create('div','xf-box');card.box.append(box);root.append(card.box,spacer());renderCloud(box);
     }
-    const appRelease='1.5.1', lifetime=7*24*60*60*1000;
+    const appRelease='1.6.0', lifetime=7*24*60*60*1000;
     const authKey=localKey+':login', deadlineKey=authKey+':deadline';
     let loggingIn=false,loginMessage='';
     function readDeadline(){
@@ -2025,7 +2222,7 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
       return ({400:'模型或请求格式不受支持',401:'密钥无效或已过期',402:'服务商账户余额不足',403:'没有模型调用权限',404:'请核对接口地址与模型名',429:'额度或调用频率受限，请稍后再试',413:'内容太长，请缩短后再发'})[status]||'服务暂时不可用，请检查地址、网络或跨域限制';
     }
     function nativeReply(id,status,body){
-      if(aiRequest?.id===id)aiRequest.reply?.({status,body});
+      if(aiRequest&&aiRequest.id===id)aiRequest.reply?.({status,body});
     }
     window.xfModelReply=nativeReply;
     async function askAI(config,prompt,onUpdate){
@@ -2123,7 +2320,7 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
     }
     function openAIBox(initial='',heading='AI 助手'){
       if(!aiSecret){
-        showView('settings');const box=$('#ai-settings');box.scrollIntoView({block:'start',behavior:'instant'});
+        openPrefs('ai');const box=$('#ai-settings');box.scrollIntoView({block:'start',behavior:'instant'});
         $('input[type=password]',box).focus({preventScroll:true});toast('请先配置大模型，再回到原入口');return;
       }
       const dlg=create('dialog','vid-dialog ai-dialog');dlg.setAttribute('aria-label',heading);
