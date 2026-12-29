@@ -612,3 +612,12 @@ body:has(.vid-dialog[open]){overflow:hidden}
 .part-actions .button.small{min-height:34px;border-radius:10px}
 .part-tools:last-child{margin-top:15px}
 @media(max-width:600px){.part-tools{padding:8px;gap:4px;font-size:12px}.part-actions{gap:4px}.part-actions .button.small{font-size:12px;padding:6px 8px}}
+
+.sync-chip.button{display:flex;align-items:center;max-width:100%;white-space:normal;text-align:left;gap:7px;border-radius:14px;margin:0 0 12px;padding:6px 12px;min-height:32px;font-size:12px;color:var(--accent-ink);background:var(--paper);border:1px solid var(--line)}
+.sync-chip:before{content:"";width:7px;height:7px;border-radius:50%;background:#8498ae;flex-shrink:0}
+.sync-chip.ready:before{background:#358568}.sync-chip.attention:before{background:#cf8537}
+#past-tasks{scroll-margin-top:12px}#past-tasks .panel-head{flex-wrap:wrap;gap:10px}
+.past-select.select{max-width:100%;width:auto;min-width:145px;font-size:14px}
+.past-group{margin-top:10px;border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--paper)}
+.past-group summary{cursor:pointer;font-weight:650;color:var(--accent-ink);font-size:14px}
+.past-item{border-top:1px solid var(--line);margin:10px 0 0;padding:12px 0 0;overflow-wrap:anywhere;font-size:15px}

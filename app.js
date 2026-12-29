@@ -224,7 +224,19 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
     function saveState(silent=false) {
       if(account && blocked)return false;
       state.updatedAt = nowISO();
-      try { lastSaved=JSON.stringify(state); localStorage.setItem(STORAGE_KEY,lastSaved); storageUnavailable = false;
+      try {
+          const disk=account&&localStorage.getItem(STORAGE_KEY);
+          if(disk&&disk!==lastSaved){
+            const original=snapshot(hydrate(JSON.parse(lastSaved||'null')));
+            const other=snapshot(hydrate(JSON.parse(disk)));
+            const m=mergeData(original,snapshot(state),other);
+            if(m.conflicts.length){
+              localStorage.setItem(STORAGE_KEY+':collision',JSON.stringify(snapshot(state)));
+              blocked=true;cloudStatus('多窗口冲突 · 请先导出当前备份再刷新');return false;
+            }
+            Object.assign(state,m.result);delayedTab=false;delayedView=true;
+          }
+          lastSaved=JSON.stringify(state); localStorage.setItem(STORAGE_KEY,lastSaved); storageUnavailable = false;
         if(!silent)queueChange(); }
       catch (_) { storageUnavailable = true; }
       window.__WORKBENCH_STATE__ = state;
@@ -268,6 +280,51 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
       }
     }
 
+    let openedDay=todayKey(), historyDay='', keepDiaryDay='';
+    function taskDay(item){return localDateKey(item.completedAt)||localDateKey(item.createdAt)||'日期未知';}
+    function previousTasks(){return state.tasks.filter(t=>t.done&&taskDay(t)!==todayKey());}
+    function historyPanel(root){
+      const records=previousTasks(),dates=[...new Set(records.map(taskDay))].sort().reverse();
+      const card=panel('历史完成记录','按完成日期查看，跨天后仍保留。',true);
+      card.box.id='past-tasks';
+      const picker=create('select','select past-select');picker.setAttribute('aria-label','查看完成日期');
+      picker.add(new Option('全部日期 · '+records.length+' 条',''));
+      for(const d of dates)picker.add(new Option(d+' · '+records.filter(t=>taskDay(t)===d).length+' 条',d));
+      if(!dates.includes(historyDay))historyDay='';
+      picker.value=historyDay;picker.disabled=!dates.length;card.head.append(picker);
+      const body=create('div','past-body');
+      function draw(){
+        body.replaceChildren();
+        if(!dates.length)body.append(create('p','muted','今天完成的任务，明天会在这里显示。'));
+        for(const d of dates){
+          if(historyDay&&d!==historyDay)continue;
+          const rows=records.filter(t=>taskDay(t)===d);
+          const group=create('details','past-group');group.open=!!historyDay||d===dates[0];
+          group.append(create('summary','',d+'　已完成 '+rows.length+' 条'));
+          for(const r of rows)group.append(create('p','past-item','✓　'+r.text));
+          body.append(group);
+        }
+      }
+      picker.onchange=()=>{historyDay=picker.value;draw();};draw();card.box.append(body);
+      root.append(spacer(),card.box);
+    }
+    function goToHistory(){
+      showView('today');
+      requestAnimationFrame(()=>document.getElementById('past-tasks')?.scrollIntoView({behavior:'instant',block:'start'}));
+    }
+    function refreshDay(){
+      if(openedDay===todayKey())return;
+      if(document.querySelector('dialog[open],.vid-inline,#view-root [data-xf-draft]')||document.activeElement?.matches('input,textarea,select'))return;
+      openedDay=todayKey();historyDay='';keepDiaryDay='';
+      if(['home','today','diary','review'].includes(currentView))renderCurrentView();
+    }
+    function watchDay(){
+      setInterval(refreshDay,15000);
+      window.addEventListener('focus',refreshDay);
+      document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshDay();});
+      document.addEventListener('focusout',()=>setTimeout(refreshDay,150));
+    }
+
     function todayTasks() {
       return state.tasks.filter(item => !item.done || localDateKey(item.completedAt) === todayKey());
     }
@@ -303,6 +360,7 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
 
     function showView(id) {
       if (id !== 'settings' && !state.enabledModules.includes(id)) id = 'home';
+      if(id!=='diary')keepDiaryDay='';
       currentView = id;
       const meta = MODULE_META[id];
       $('#view-title').textContent = id === 'home' ? state.profile.title : meta.title;
@@ -456,6 +514,7 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
       visibleTasks.slice().sort((a, b) => Number(a.done) - Number(b.done)).slice(0, 3).forEach(item => taskList.append(taskRow(item, true)));
       if (!visibleTasks.length) taskList.append(create('div', 'empty', '今天还没有任务，先选一件想推进的事'));
       today.box.append(taskList);
+      if(previousTasks().length&&state.enabledModules.includes('today'))today.box.append(makeButton('查看历史完成记录 · '+previousTasks().length+' 条','soft small',goToHistory));
       today.head.append(makeButton('管理任务', 'small', () => showView('today')));
 
       const quick = panel('快速入口', '从下一步进入，不从工具开始');
@@ -550,11 +609,13 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
       if (chips.childElementCount) add.box.append(chips);
       add.box.append(form);
 
-      const listPanel = panel('今天的任务', '保留未完成任务与今天已完成的任务，历史记录会随备份保存', true);
+      const listPanel = panel('今天的任务', '未完成任务会保留，往日完成项可在下方回看', true);
       const list = create('div', 'task-list'); visibleTasks.forEach(item => list.append(taskRow(item)));
       if (!visibleTasks.length) list.append(create('div', 'empty', '还没有任务，先添加一件真正重要的事'));
       listPanel.box.append(list);
-      root.append(progressPanel.box, spacer(), add.box, spacer(), listPanel.box);
+      if(previousTasks().length)progressPanel.box.append(makeButton('查看历史完成记录 · '+previousTasks().length+' 条','soft small',goToHistory));
+      root.append(progressPanel.box,spacer(),listPanel.box,spacer(),add.box);
+      historyPanel(root);
     }
 
     function field(label, type, placeholder) {
@@ -1383,7 +1444,7 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
 
     // 每日一页。切换日期只加载选中的记录，留空不会覆盖原文。
     function renderDiary(root) {
-      let selected = todayKey();
+      let selected = keepDiaryDay||todayKey();
       let mood = '';
       let composing = false;
       const moods = ['开心', '平静', '期待', '疲惫', '低落'];
@@ -1538,7 +1599,7 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
           toast('请选择今天或之前的有效日期');
           return;
         }
-        selected = key;
+        selected = key;keepDiaryDay=key;
         date.value = key;
         prev.disabled = key <= date.min;
         next.disabled = key >= date.max;
@@ -1578,6 +1639,7 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
     }
 
     function init() {
+      watchDay();
       applyTheme();
       $('.footer-note').textContent = INITIAL_CONFIG.pwaEnabled
         ? `${state.profile.displayName}个人工作台 · PWA 版 · 设置中可登录同步 · 可安装 · 随时导出`
@@ -1644,15 +1706,71 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
       }
       return {result,conflicts};
     }
+    let queued=false,failures=0,delayedView=false,delayedTab=false;
+    function later(ms=450){
+      if(!account||blocked||conflict)return;
+      clearTimeout(timer);
+      timer=setTimeout(()=>syncNow(),ms);
+    }
+    function statusBlock(){
+      const label=makeButton('','sync-chip',()=>showView('settings'),'查看账号与同步状态');
+      label.id='sync-chip';
+      $('#view-root').before(label);
+    }
+    function paintStatus(){
+      const chip=$('#sync-chip');if(!chip)return;
+      const ok=account&&statusText.startsWith('已同步');
+      chip.classList.toggle('ready',!!ok);chip.classList.toggle('attention',!!account&&!ok);
+      chip.textContent=account?statusText+' ›':'仅本机 · 登录后跨设备同步 ›';
+      chip.title=account?.email||'打开设置';
+    }
+    function refreshTab(){
+      if(!account||blocked||storageUnavailable)return;
+      const raw=localStorage.getItem(STORAGE_KEY);
+      delayedTab=false;
+      if(raw===lastSaved)return;
+      if(!raw){cloudStatus('本机缓存已变化，请重新打开');return;}
+      if(inEditor()||busy||conflict){delayedTab=true;cloudStatus('另一窗口有更改 · 编辑结束后合并');return;}
+      state=hydrate(JSON.parse(raw));lastSaved=raw;window.__WORKBENCH_STATE__=state;
+      applyTheme();syncWallpaper();renderSynced();later(100);
+    }
+    function resumeSync(){
+      if(!account||blocked||conflict)return;
+      if(delayedTab)refreshTab();
+      if(delayedView&&!inEditor())renderSynced();
+      later(80);
+    }
+    function watchSync(){
+      window.addEventListener('storage',e=>{
+        if(e.key===STORAGE_KEY&&e.newValue!==lastSaved)refreshTab();
+      });
+      document.addEventListener('input',e=>{
+        if(e.target.closest('#view-root')&&['today','review','inbox','skills','content'].includes(currentView)&&!e.target.closest('.vid-suite'))
+          e.target.toggleAttribute('data-xf-draft',!!e.target.value);
+      });
+      window.addEventListener('online',resumeSync);
+      window.addEventListener('offline',()=>cloudStatus('离线 · 联网后自动同步'));
+      window.addEventListener('focus',resumeSync);
+      window.addEventListener('pageshow',resumeSync);
+      document.addEventListener('focusout',()=>setTimeout(()=>{if(delayedTab||delayedView||statusText.includes('编辑结束'))resumeSync();},160));
+      document.addEventListener('visibilitychange',()=>{
+        if(document.hidden){clearTimeout(timer);syncNow();}
+        else resumeSync();
+      });
+      window.addEventListener('pagehide',()=>syncNow());
+      setInterval(()=>{if(!document.hidden&&navigator.onLine&&!busy&&!failures)syncNow();},5000);
+      syncNow();
+    }
+
     function cloudStatus(msg){
-      statusText=msg;
+      statusText=msg;paintStatus();
       for(const el of document.querySelectorAll('.xf-status,.sidebar-foot'))el.textContent=msg;
     }
     function queueChange(){
       if(!account||blocked)return;
       clearTimeout(timer);
       cloudStatus(conflict?'有冲突，请到设置处理':'本机已保存 · 待同步');
-      if(!conflict)timer=setTimeout(()=>syncNow(),1400);
+      if(!conflict)later();
     }
     async function requestCloud(session,revision,body){
       let url=cloudConfig.url+'/rest/v1/xf_workbench?select=revision,payload';
@@ -1660,9 +1778,12 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
       const method=!body?'GET':revision?'PATCH':'POST';
       if(method!=='POST')url+='&user_id=eq.'+account.id;
       if(method==='PATCH')url+='&revision=eq.'+revision;
-      const r=await fetch(url,{method,cache:'no-store',signal:AbortSignal.timeout(18000),
+      const controller=new AbortController();
+      const stop=setTimeout(()=>controller.abort(),18000);
+      let r;
+      try{r=await fetch(url,{method,cache:'no-store',signal:controller.signal,keepalive:!!body&&document.hidden&&JSON.stringify(body).length<15000,
         headers:{apikey:cloudConfig.key,Authorization:'Bearer '+session.access_token,'Content-Type':'application/json',Prefer:'return=representation'},
-        body:body?JSON.stringify({revision:revision+1,payload:body}):undefined});
+        body:body?JSON.stringify({revision:revision+1,payload:body}):undefined});}finally{clearTimeout(stop);}
       if(!r.ok)throw Error(r.status===401?'需要重新登录':r.status===409?'另一端正在保存，稍后重试':'同步失败 · HTTP '+r.status);
       const rows=await r.json();
       if(!rows.length&&body)throw Error('另一端刚刚修改，正在等待重试');
@@ -1673,7 +1794,9 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
         !!document.querySelector('#view-root [data-xf-draft]');
     }
     function renderSynced(){
+      delayedView=false;
       if(currentView==='settings')return;
+      if(inEditor()){delayedView=true;return;}
       renderNav();renderCurrentView();
     }
     function baseRead(){
@@ -1682,7 +1805,9 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
     }
     async function syncNow(choice){
       onDeadline();
-      if(!account||busy||blocked||storageUnavailable||conflict&&!choice)return;
+      if(!account||blocked||storageUnavailable||conflict&&!choice)return;
+      if(busy){queued=true;return;}
+      if(delayedTab){refreshTab();if(delayedTab)return;}
       if(!navigator.onLine){cloudStatus('离线 · 联网后自动重试');return;}
       busy=true;
       try{
@@ -1691,6 +1816,7 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
         const base=baseRead(),remote=(await requestCloud(session,base.revision))||base;
         if(blocked)return;
         if(remote.revision<base.revision)throw Error('云端版本异常，已暂停');
+        if(lastSaved!==localStorage.getItem(STORAGE_KEY)){delayedTab=true;queued=true;return;}
         const local=clone(snapshot(state));
         const decision=conflict&&same(remote,conflict.remote)&&same(local,conflict.local)?choice:null;
         const merged=mergeData(base.payload,local,remote.payload,decision);
@@ -1702,11 +1828,16 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
           return;
         }
         const changes=!same(local,merged.result);
-        if(changes&&inEditor()){cloudStatus('云端有更新 · 编辑结束后合并');return;}
+
         let accepted=remote;
         if(!same(merged.result,remote.payload)) accepted=await requestCloud(session,remote.revision,merged.result);
         if(blocked)return;
-        if(!same(local,snapshot(state))||changes&&inEditor()){
+        failures=0;
+        if(lastSaved!==localStorage.getItem(STORAGE_KEY)){delayedTab=true;queued=true;return;}
+        if(changes&&inEditor()&&currentView!=='settings'){
+          delayedView=true;cloudStatus('云端有更新 · 编辑结束后合并');return;
+        }
+        if(!same(local,snapshot(state))){
           if(!changes)localStorage.setItem(STORAGE_KEY+':base',JSON.stringify(accepted));
           queueChange();return;
         }
@@ -1715,13 +1846,15 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
           if(!saveState(true))throw Error('本机存储不足，请立即导出备份');
           renderSynced();
         }
-        localStorage.setItem(STORAGE_KEY+':base',JSON.stringify(accepted));
+        if(accepted.revision!==base.revision)localStorage.setItem(STORAGE_KEY+':base',JSON.stringify(accepted));
         const resolved=!!conflict;
         conflict=null;
         cloudStatus('已同步 · '+new Date().toLocaleTimeString('zh-CN'));
         if(resolved&&currentView==='settings')renderCloud($('.xf-box'));
-      }catch(e){cloudStatus(e instanceof TypeError||e.name==='TimeoutError'?'连接失败 · 将自动重试':e.message);}
-      finally{busy=false;}
+      }catch(e){
+        cloudStatus(e instanceof TypeError||['TimeoutError','AbortError'].includes(e.name)?'连接失败 · 将自动重试':e.message);
+        failures++;later(Math.min(30000,1500*2**Math.min(failures-1,5)));
+      }finally{busy=false;if(queued){queued=false;later(150);}}
     }
     function renderCloud(box){
       if(!box)return;
@@ -1755,7 +1888,7 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
       }
       const expiry=readDeadline()?.until;
       box.prepend(create('strong','',account.email),create('p','muted',expiry?'登录有效至 '+new Date(expiry).toLocaleString('zh-CN',{hour12:false})+' · 更新版本后需重新登录':'登录已到期'));
-      tools.append(makeButton('立即同步','primary',()=>syncNow()),makeButton('合并原本机数据','',()=>{
+      tools.append(makeButton('立即同步','soft',()=>syncNow()),makeButton('合并原本机数据','',()=>{
         if(busy||conflict||blocked)return toast('请先完成当前同步');
         const source=hydrate(JSON.parse(localStorage.getItem(localKey)||'null'));
         const merged=mergeData(snapshot(defaultState()),state,source);
@@ -1775,7 +1908,7 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
         }catch{blocked=false;cloudStatus('退出失败，请检查网络后重试');return;}
         location.reload();
       }));
-      box.append(create('p','muted','同步任务、灵感、内容、Skill、每日复盘、日记和视频数据。主题与布局按设备保留。请仅在私人设备登录，退出后仍保留离线缓存。'));
+      box.append(create('p','muted','更改自动上传，前台每 5 秒检查更新。两端请使用同一账号。同步任务、灵感、内容、Skill、每日复盘、日记和视频数据。主题与布局按设备保留。请仅在私人设备登录，退出后仍保留离线缓存。'));
       if(conflict){
         const d=create('details');d.append(create('summary','','查看冲突记录（'+conflict.items.length+'）'),create('pre','',JSON.stringify(conflict.items,null,2)));
         d.style.overflow='auto';d.style.maxHeight='230px';box.append(d);
@@ -1792,7 +1925,7 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
       const card=panel('账号与同步','同一账号可在电脑与手机之间同步',true);
       const box=create('div','xf-box');card.box.append(box);root.append(card.box,spacer());renderCloud(box);
     }
-    const appRelease='1.5.0', lifetime=7*24*60*60*1000;
+    const appRelease='1.5.1', lifetime=7*24*60*60*1000;
     const authKey=localKey+':login', deadlineKey=authKey+':deadline';
     let loggingIn=false,loginMessage='';
     function readDeadline(){
@@ -1845,11 +1978,16 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
         if(account&&!loginValid(readDeadline(),account.id)){account=null;forgetSession();}
         if(account){
           STORAGE_KEY=localKey+':'+account.id;
-          state=loadState();statusText='正在同步…';
+          state=loadState();lastSaved=localStorage.getItem(STORAGE_KEY);
+          if(!lastSaved&&!storageUnavailable){
+            const cached=baseRead();
+            if(cached.revision>0){state=hydrate({...state,...cached.payload});saveState(true);}
+          }
+          statusText='正在同步…';
         }
       }catch{statusText='登录暂不可用 · 本机模式';}
       if(!account&&loginMessage)statusText=loginMessage;
-      restoreAI();init();
+      restoreAI();init();statusBlock();
       if(!account&&loginMessage){showView('settings');toast(loginMessage);}
       cloudStatus(statusText);
       client.onAuthStateChange((event,session)=>{
@@ -1861,19 +1999,7 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
       window.addEventListener('pageshow',onDeadline);
       window.addEventListener('focus',onDeadline);
       document.addEventListener('visibilitychange',onDeadline);
-      window.addEventListener('storage',e=>{
-        if(e.key===STORAGE_KEY&&e.newValue!==lastSaved){
-          blocked=true;cloudStatus('另一标签页已修改数据，请导出未保存内容后刷新');
-          toast(statusText);
-        }
-      });
-      document.addEventListener('input',e=>{
-        if(e.target.closest('#view-root')&&['today','review','inbox','skills','content'].includes(currentView)&&!e.target.closest('.vid-suite'))e.target.toggleAttribute('data-xf-draft',!!e.target.value);
-      });
-      window.addEventListener('online',()=>syncNow());
-      document.addEventListener('visibilitychange',()=>{if(!document.hidden)syncNow();});
-      setInterval(()=>{if(!document.hidden)syncNow();},20000);
-      syncNow();
+      watchSync();
     }
 
     // The key only lives in this page instance. Sync and JSON backups use state, never these variables.
