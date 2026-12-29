@@ -1,7 +1,7 @@
 'use strict';
 const CACHE_PREFIX = "xiaofeng-workbench-xiaofeng-student-workbench-2026-" + encodeURIComponent(self.registration.scope) + '-';
 // 替换视频、封面或图标后修改版本号；普通代码与样式在线刷新会更新。
-const CACHE_VERSION = 'v16-6595bdf48246';
+const CACHE_VERSION = 'v16-18257fa2aea7';
 const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
 const APP_SHELL = [
   './', './index.html', './styles.css', './config.js', './app.js', './manifest.webmanifest',

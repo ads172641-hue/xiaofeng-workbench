@@ -1739,7 +1739,7 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
       syncInstallUI();
     }
 
-    const releaseVersion='1.6.0',repoSlug='ads172641-hue/xiaofeng-workbench';
+    const releaseVersion='1.6.1',repoSlug='ads172641-hue/xiaofeng-workbench';
     const releaseURL='https://github.com/'+repoSlug+'/releases';
     const apkName='Xiaofeng-Android.apk',exeName='Xiaofeng-Windows-x64.exe';
     const nativeAndroid=!!window.XFUpdates&&location.hostname==='appassets.androidplatform.net';
@@ -1809,16 +1809,26 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
       async function checkNow(){
         if(checking)return;
         checking=true;latestInfo=null;paint('正在连接 GitHub…');
-        let error='',abort=new AbortController(),wait=setTimeout(()=>abort.abort(),15000);
+        let error='';
         try{
-          const r=await fetch('https://api.github.com/repos/'+repoSlug+'/releases/latest',{credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer',signal:abort.signal});
-          if(!r.ok)throw Error([403,429].includes(r.status)?'请求过于频繁，请稍后再试。':'暂时无法获取版本信息。');
-          const info=await r.json(),tag=info.tag_name;
+          async function source(url,delay){
+            const abort=new AbortController(),wait=setTimeout(()=>abort.abort(),delay);
+            try{
+              const r=await fetch(url,{credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer',signal:abort.signal});
+              if(!r.ok)throw Error('版本服务暂不可用，请打开发布页。');
+              const data=await r.json();
+              if(!data.tag_name||!data.assets?.length)throw Error('版本清单暂不可用。');
+              return data;
+            }finally{clearTimeout(wait);}
+          }
+          const info=await source('https://api.github.com/repos/'+repoSlug+'/releases/latest',5500)
+            .catch(()=>source('https://ads172641-hue.github.io/xiaofeng-workbench/release.json?t='+Date.now(),16000));
+          const tag=info.tag_name;
           if(!/^v\d+\.\d+\.\d+$/.test(tag)||info.draft||info.prerelease||!Array.isArray(info.assets))throw Error('版本信息格式错误。');
           const assets=info.assets.filter(a=>[apkName,exeName].includes(a.name)&&a.state==='uploaded'&&a.size>0&&a.browser_download_url===releaseURL+'/download/'+tag+'/'+a.name&&/^sha256:[a-f0-9]{64}$/i.test(a.digest));
           latestInfo={tag,assets,body:String(info.body||'').split('### SHA-256')[0].slice(0,3500),when:'检查于 '+new Date().toLocaleTimeString('zh-CN',{hour12:false})};
         }catch(e){error=e.name==='AbortError'?'检查超时，请稍后重试。':e instanceof TypeError?'无法连接 GitHub，请检查网络。':e.message;}
-        finally{clearTimeout(wait);checking=false;if(p.box.isConnected)paint(error);else document.dispatchEvent(new CustomEvent('xf-update',{detail:error}));}
+        finally{checking=false;if(p.box.isConnected)paint(error);else document.dispatchEvent(new CustomEvent('xf-update',{detail:error}));}
       }
       p.box.append(header,hint,actions,log,notes,create('p','muted','安装前请等待同步完成并备份。安卓直接覆盖安装，Windows 关闭旧程序后打开新版。升级后请重新登录。'));
       p.box.addEventListener('repaint',e=>paint(e.detail));paint(checking?'正在连接 GitHub…':'');p.box.id='version-panel';
@@ -2122,7 +2132,7 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
       const card=panel('账号与同步','同一账号可在电脑与手机之间同步',true);
       const box=create('div','xf-box');card.box.append(box);root.append(card.box,spacer());renderCloud(box);
     }
-    const appRelease='1.6.0', lifetime=7*24*60*60*1000;
+    const appRelease='1.6.1', lifetime=7*24*60*60*1000;
     const authKey=localKey+':login', deadlineKey=authKey+':deadline';
     let loggingIn=false,loginMessage='';
     function readDeadline(){
