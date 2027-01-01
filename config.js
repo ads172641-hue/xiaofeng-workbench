@@ -26,7 +26,7 @@ window.WORKBENCH_CONFIG = {
     "复盘"
   ],
   "pwaEnabled": true,
-  "appVersion": "1.6.1-xiaofeng",
+  "appVersion": "1.7.0-xiaofeng",
   "cloud": {"url":"https://jmhcjmxorcyildooecoz.supabase.co","key":"sb_publishable_Rmkv8zQnV_3ysFHDbYzVyw_XFMAlM-Y","site":"https://ads172641-hue.github.io/xiaofeng-workbench/"}
 
 };

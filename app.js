@@ -326,7 +326,7 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
     }
 
     function todayTasks() {
-      return state.tasks.filter(item => !item.done || localDateKey(item.completedAt) === todayKey());
+      return state.tasks.filter(t=>t.done?localDateKey(t.completedAt)===todayKey():!t.planDay||t.planDay<=todayKey()).sort(orderSlot);
     }
 
     function completedToday() {
@@ -360,6 +360,7 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
 
     function showView(id) {
       closeDock();
+      if(id!==currentView){weekMode=false;weekAnchor=planDate="";editingId=null;}
       if (id !== 'settings' && !state.enabledModules.includes(id)) id = 'home';
       if(id!=='diary')keepDiaryDay='';
       currentView = id;
@@ -484,7 +485,7 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
       if (goals.length) copy.append(create('div', 'hero-goal', '长期目标 · ' + goals.join(' / ')));
       const focusBox = create('div', 'hero-focus');
       const note = create('div', 'focus-note');
-      const nextTask = state.tasks.find(item => !item.done);
+      const nextTask = todayTasks().find(item => !item.done);
       const visibleTasks = todayTasks();
       const nextStep = nextTask ? nextTask.text : (visibleTasks.length ? '今天的重点已经完成' : '先确认今天的一件小事');
       note.append(iconNode('today', 'focus-note-icon'), create('small', '', '现在从这里开始'), create('strong', '', nextStep));
@@ -551,7 +552,7 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
       const check = create('input', 'task-check'); check.type = 'checkbox'; check.checked = Boolean(item.done); check.setAttribute('aria-label', `完成任务：${item.text}`);
       check.addEventListener('change', () => { item.done = check.checked; item.completedAt = check.checked ? nowISO() : null; saveState(); renderCurrentView(); });
       const copy = create('div', 'task-copy');
-      copy.append(create('strong', '', item.text), create('span', '', `预计 ${Number(item.duration) || 0} 分钟`));
+      copy.append(create('strong', '', item.text), create('span', '', taskWhen(item)));
       row.append(check, copy);
       if (!compact) {
         const actions = create('div', 'item-actions');
@@ -561,13 +562,94 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
       return row;
     }
 
-    function editTask(item) {
-      const text = window.prompt('修改任务', item.text);
-      if (text === null) return;
-      const cleaned = text.trim();
-      if (!cleaned) return toast('任务不能为空');
-      const duration = window.prompt('预计需要多少分钟？', String(item.duration || 30));
-      item.text = cleaned; item.duration = Math.max(0, Number.parseInt(duration, 10) || 0); saveState(); renderCurrentView();
+let weekAnchor='',weekMode=false,editingId=null,planDate='';
+    function shiftDay(key,n){
+      const d=new Date(key+'T12:00:00');d.setDate(d.getDate()+n);return localDateKey(d);
+    }
+    function minutes(s){return Number(s.slice(0,2))*60+Number(s.slice(3));}
+    function orderSlot(a,b){return (a.startTime||'99').localeCompare(b.startTime||'99');}
+    function taskWhen(t){
+      return (t.planDay?(t.planDay<todayKey()&&!t.done?'逾期 · ':'')+t.planDay+'  '+(t.startTime?t.startTime+' – '+t.endTime:'全天')+' · ':'')+(Number(t.duration)||0)+' 分钟';
+    }
+    function editTask(item){
+      editingId=item.id; planDate=item.planDay||'';renderCurrentView();focusPlan();
+    }
+    function focusPlan(){
+      const f=document.querySelector('.plan-form');if(f){f.querySelector('input').focus();f.scrollIntoView({block:'center',behavior:'smooth'});}
+    }
+    function schedule(root,visibleTasks){
+      const now=todayKey(),base=weekAnchor||now;
+      const monday=shiftDay(base,-((new Date(base+'T12:00:00').getDay()+6)%7));
+      const days=Array.from({length:7},(_,i)=>shiftDay(monday,i));
+      const view=panel(weekMode?'每周时间表':'今日时间表',weekMode?monday+' 至 '+days[6]:now+' · 按开始时间排列',true);
+      const nav=create('div','plan-nav');
+      function change(mode,anchor){weekMode=mode;weekAnchor=anchor;renderCurrentView();}
+      nav.append(makeButton('今天',weekMode?'soft small':'primary small',()=>change(false,'')),makeButton('周看板',weekMode?'primary small':'soft small',()=>change(true,base)));
+      if(weekMode){
+        nav.append(makeButton('‹ 上周','soft small',()=>change(true,shiftDay(base,-7))),makeButton('本周','soft small',()=>change(true,'')),makeButton('下周 ›','soft small',()=>change(true,shiftDay(base,7))));
+      }
+      view.box.append(nav);
+      if(weekMode){
+        const grid=create('div','plan-week');
+        days.forEach((day,i)=>{
+          const col=create('section','plan-col'+(day===now?' is-now':''));
+          const rows=state.tasks.filter(t=>t.planDay===day).sort(orderSlot);
+          col.append(makeButton('周'+'一二三四五六日'[i]+'  '+day.slice(5).replace('-','/')+' ＋','plan-day',()=>{editingId=null;planDate=day;renderCurrentView();focusPlan();},day+' 添加任务'));
+          col.append(create('small','plan-total',rows.length?rows.length+' 项 · '+rows.reduce((s,t)=>s+Number(t.duration||0),0)+' 分钟':'暂无安排'));
+          rows.forEach(t=>{
+            const card=create('div','plan-card'+(t.done?' finished':''));
+            const open=makeButton('','plan-open',()=>editTask(t));
+            open.append(create('small','',t.startTime?t.startTime+'–'+t.endTime:'全天'),create('strong','',t.text));
+            card.append(open,makeButton(t.done?'✓ 已完成':'标记完成','plan-check',()=>{t.done=!t.done;t.completedAt=t.done?nowISO():null;saveState();renderCurrentView();}));
+            col.append(card);
+          });
+          grid.append(col);
+        });
+        view.box.append(grid,create('small','plan-help','左右滑动查看整周，点日期添加任务，点卡片修改时间。未排日期的任务保留在「今天」。'));
+        requestAnimationFrame(()=>{
+          const key=current?.planDay||planDate||base;
+          const col=grid.children[days.indexOf(key)];
+          if(col)grid.scrollLeft=col.getBoundingClientRect().left-grid.getBoundingClientRect().left+grid.scrollLeft-(grid.clientWidth-col.offsetWidth)/2;
+        });
+      }else{
+        const list=create('div','task-list');
+        for(const [title,rows] of [['已排时间',visibleTasks.filter(t=>t.planDay===now&&t.startTime)],['待重新安排',visibleTasks.filter(t=>!t.done&&t.planDay&&t.planDay<now)],['其他任务',visibleTasks.filter(t=>!t.planDay||(t.planDay===now&&!t.startTime)||(t.done&&t.planDay!==now))]]){
+          if(rows.length)list.append(create('small','plan-help',title+' · '+rows.length));
+          rows.forEach(t=>list.append(taskRow(t)));
+        }
+        if(!visibleTasks.length)list.append(create('div','empty','今天还没有安排，在下方添加第一件事'));
+        view.box.append(list);
+      }
+      const current=state.tasks.find(t=>t.id===editingId);
+      const add=panel(current?'编辑任务':'添加任务','只填日期可安排全天，日期留空则保留为待办',true);
+      const form=create('form','plan-form');
+      function input(label,type,value,placeholder=''){
+        const f=field(label,'input',placeholder);f.control.type=type;f.control.value=value;form.append(f.wrap);return f.control;
+      }
+      const title=input('任务','text',current?.text||'','写下想推进的一件事');
+      const date=input('日期','date',planDate||(!current?now:''));
+      const start=input('开始','time',current?.startTime||''),end=input('结束','time',current?.endTime||'');
+      const duration=input('预计分钟','number',current?.duration??30);duration.min=0;
+      function refresh(){duration.readOnly=!!(start.value&&end.value);if(duration.readOnly)duration.value=Math.max(0,minutes(end.value)-minutes(start.value));}
+      start.oninput=end.oninput=refresh;refresh();
+      const submit=makeButton(current?'保存修改':'添加任务','primary');submit.type='submit';form.append(submit);
+      form.append(makeButton('取消排期','soft small',()=>{date.value=start.value=end.value='';refresh();}));
+      if(current)form.append(makeButton('取消编辑','soft small',()=>{editingId=null;planDate='';renderCurrentView();}),makeButton('删除任务','small danger',()=>{if(confirm('确认删除这项任务？')){editingId=null;planDate='';deleteTask(current.id);}}));
+      form.onsubmit=e=>{
+        e.preventDefault();const text=title.value.trim(),planDay=date.value,startTime=start.value,endTime=end.value;
+        if(!text)return toast('先写下任务');
+        if((startTime||endTime)&&(!planDay||!startTime||!endTime))return toast('请选择日期并填完整开始和结束时间');
+        if(startTime&&endTime<=startTime)return toast('结束时间要晚于开始时间，跨天请拆为两项');
+        if(startTime&&state.tasks.some(t=>t!==current&&t.planDay===planDay&&t.startTime&&t.startTime<endTime&&t.endTime>startTime)&&!confirm('这个时间段已有安排，仍要保存吗？'))return;
+        const t=current||{id:uid(),done:false,completedAt:null,createdAt:nowISO()};
+        Object.assign(t,{text,planDay,startTime,endTime,duration:startTime?minutes(endTime)-minutes(startTime):Number(duration.value)||0});
+        if(!current)state.tasks.push(t);
+        editingId=null;planDate='';saveState();change(!!planDay&&(weekMode||planDay!==now),planDay);toast('任务已保存');
+      };
+      const chips=create('div','task-chips');
+      (INITIAL_CONFIG.taskTopics||[]).forEach(topic=>chips.append(makeButton(topic,'task-chip',()=>{title.value=topic;title.focus();})));
+      add.box.append(chips,form);
+      root.append(view.box,spacer(),add.box);
     }
 
     function deleteTask(id) {
@@ -579,7 +661,7 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
       const progressPanel = panel('今日进度', started ? `开始于 ${formatDate(state.dayStartedAt, { hour: '2-digit', minute: '2-digit' })}` : '先定重点，再开始一天', true);
       const visibleTasks = todayTasks();
       const done = completedToday().length;
-      const pending = state.tasks.filter(item => !item.done);
+      const pending = visibleTasks.filter(item => !item.done);
       const percentage = visibleTasks.length ? Math.round(done / visibleTasks.length * 100) : 0;
       const metrics = create('div', 'metric-strip');
       metrics.append(metric(done, '今日完成'), metric(pending.length, '待推进'), metric(pending.reduce((sum, item) => sum + (Number(item.duration) || 0), 0) + 'm', '剩余预计'));
@@ -590,32 +672,9 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
         else showView('review');
       }));
 
-      const add = panel('添加任务', '写清动作，再给它一个大致时长', true);
-      const form = create('form', 'form-grid');
-      const textField = field('任务', 'input', '写下今天想推进的一件事');
-      const durationField = field('预计分钟', 'input', '30'); durationField.control.type = 'number'; durationField.control.min = '0'; durationField.control.value = '30';
-      const submit = makeButton('加入今天', 'primary'); submit.type = 'submit';
-      form.append(textField.wrap, durationField.wrap, submit);
-      form.addEventListener('submit', event => {
-        event.preventDefault(); const text = textField.control.value.trim(); if (!text) return toast('先写下任务');
-        state.tasks.push({ id: uid(), text, duration: Math.max(0, Number(durationField.control.value) || 0), done: false, completedAt: null, createdAt: nowISO() });
-        saveState(); renderCurrentView(); toast('任务已加入今天');
-      });
-      const chips = create('div', 'task-chips');
-      chips.setAttribute('aria-label', '任务方向快捷填写');
-      (INITIAL_CONFIG.taskTopics || []).forEach(topic => {
-        const chip = makeButton(topic, 'task-chip', () => { textField.control.value = topic; textField.control.focus(); }, '填写任务方向：' + topic);
-        chips.append(chip);
-      });
-      if (chips.childElementCount) add.box.append(chips);
-      add.box.append(form);
-
-      const listPanel = panel('今天的任务', '未完成任务会保留，往日完成项可在下方回看', true);
-      const list = create('div', 'task-list'); visibleTasks.forEach(item => list.append(taskRow(item)));
-      if (!visibleTasks.length) list.append(create('div', 'empty', '还没有任务，先添加一件真正重要的事'));
-      listPanel.box.append(list);
       if(previousTasks().length)progressPanel.box.append(makeButton('查看历史完成记录 · '+previousTasks().length+' 条','soft small',goToHistory));
-      root.append(progressPanel.box,spacer(),listPanel.box,spacer(),add.box);
+      root.append(progressPanel.box,spacer());
+      schedule(root,visibleTasks);
       historyPanel(root);
     }
 
@@ -2132,7 +2191,7 @@ ${m}`}var E=class extends Error{constructor({message:e,code:t,cause:r,name:s}){v
       const card=panel('账号与同步','同一账号可在电脑与手机之间同步',true);
       const box=create('div','xf-box');card.box.append(box);root.append(card.box,spacer());renderCloud(box);
     }
-    const appRelease='1.6.1', lifetime=7*24*60*60*1000;
+    const appRelease='1.7.0', lifetime=7*24*60*60*1000;
     const authKey=localKey+':login', deadlineKey=authKey+':deadline';
     let loggingIn=false,loginMessage='';
     function readDeadline(){
