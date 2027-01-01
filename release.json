@@ -1,22 +1,22 @@
 {
-  "tag_name": "v1.6.1",
+  "tag_name": "v1.7.0",
   "draft": false,
   "prerelease": false,
-  "body": "新增应用内检查更新和备用查询通道，设置分为六组，底部上滑打开导航。升级前请先备份。",
+  "body": "今日任务支持按时段安排、重叠提醒和每周看板。升级前请先备份。",
   "assets": [
     {
       "name": "Xiaofeng-Android.apk",
-      "size": 4793197,
+      "size": 4797291,
       "state": "uploaded",
-      "browser_download_url": "https://github.com/ads172641-hue/xiaofeng-workbench/releases/download/v1.6.1/Xiaofeng-Android.apk",
-      "digest": "sha256:1e58d4a02c4fa0da0688a61be76f62eb3715c491b7ee86799fed453b0cd1c9ba"
+      "browser_download_url": "https://github.com/ads172641-hue/xiaofeng-workbench/releases/download/v1.7.0/Xiaofeng-Android.apk",
+      "digest": "sha256:bd8b2e6a1859e31e6de91110420b7bd98d35e9b22aca0f2a96cfde8e3db58a60"
     },
     {
       "name": "Xiaofeng-Windows-x64.exe",
-      "size": 5096960,
+      "size": 5099008,
       "state": "uploaded",
-      "browser_download_url": "https://github.com/ads172641-hue/xiaofeng-workbench/releases/download/v1.6.1/Xiaofeng-Windows-x64.exe",
-      "digest": "sha256:ed8a75a41acf0127a202c8636e0a70b46de0a9c1b32e4fd7f4e56461e3810871"
+      "browser_download_url": "https://github.com/ads172641-hue/xiaofeng-workbench/releases/download/v1.7.0/Xiaofeng-Windows-x64.exe",
+      "digest": "sha256:91fe5a03f6a8372aeb18b7c757ba307f8cfed836158dbf01a2d5a3d06b59bdfd"
     }
   ]
 }
